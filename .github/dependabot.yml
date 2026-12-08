@@ -1,0 +1,11 @@
+# Atualiza as actions fixadas por SHA nos workflows reutilizáveis.
+# Cada PR exige revisão; depois do merge, atualize o SHA do ci-padrao nos repositórios que o usam.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
