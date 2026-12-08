@@ -41,6 +41,12 @@ on:
         description: Pasta gerada pelo build, para o Lighthouse
         type: string
         default: dist
+      escopo-segredos:
+        description: >-
+          Histórico varrido pelo Gitleaks. auto = PR varre base..head, push varre só o histórico
+          do ref em execução, schedule varre tudo; completo = todos os branches e tags (--all).
+        type: string
+        default: auto
 
 permissions:
   contents: read
@@ -65,8 +71,37 @@ jobs:
           curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSAO}/gitleaks_${GITLEAKS_VERSAO}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
           tar -xzf gitleaks.tgz gitleaks && rm gitleaks.tgz
-      - name: Procurar segredos em todo o histórico
-        run: ./gitleaks git --redact --no-banner --verbose .
+      # Por que não varrer todos os branches em todo push/PR: com fetch-depth 0 o checkout traz
+      # todos os branches, e o Gitleaks (sem --log-opts) roda git log --all. Um segredo (mesmo
+      # fictício) num branch qualquer reprovava a main e pulava o deploy. Agora cada execução
+      # varre o que está sendo entregue; a varredura de tudo fica no schedule/rotina semanal
+      # ou com escopo-segredos: completo.
+      - name: Procurar segredos no histórico
+        env:
+          ESCOPO: ${{ inputs.escopo-segredos }}
+          EVENTO: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          case "$ESCOPO" in
+            completo) modo=completo ;;
+            auto)
+              case "$EVENTO" in
+                pull_request|pull_request_target) modo=pr ;;
+                schedule) modo=completo ;;
+                *) modo=ref ;;
+              esac ;;
+            *) echo "::error::escopo-segredos inválido: $ESCOPO (use auto ou completo)"; exit 1 ;;
+          esac
+          if [ "$modo" = pr ] && ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "::warning::Base do PR indisponível; varrendo o histórico do ref inteiro."
+            modo=ref
+          fi
+          echo "Escopo do Gitleaks: $modo"
+          case "$modo" in
+            completo) ./gitleaks git --redact --no-banner --verbose . ;;
+            pr) ./gitleaks git --redact --no-banner --verbose --log-opts="${BASE_SHA}..HEAD" . ;;
+            ref) ./gitleaks git --redact --no-banner --verbose --log-opts="HEAD" . ;;
+          esac
 
   qualidade:
     name: Instalação, lint, testes e build
