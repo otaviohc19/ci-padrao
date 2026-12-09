@@ -4,7 +4,7 @@ Pipeline de verificação reutilizável para meus projetos JavaScript/Node no Gi
 
 | Job | O que faz | Reprova quando |
 |---|---|---|
-| Segredos (Gitleaks) | Varre **todo o histórico** do Git atrás de chaves, tokens e senhas | Encontra um segredo |
+| Segredos (Gitleaks) | Procura chaves, tokens e senhas no histórico do Git: no PR, só os commits novos (`base..head`); no push, o histórico do branch em execução; no `schedule`, todos os branches e tags | Encontra um segredo |
 | Instalação, lint, testes e build | `npm ci`, `lint` e `test` (se existirem no package.json) e `build` | Algum passo falha |
 | Dependências (npm audit) | Vulnerabilidades conhecidas nas dependências de produção | Há falha de nível `high` ou maior |
 | Análise estática (Semgrep) | Regras de JavaScript, React, segredos e OWASP Top 10 | Achado de severidade WARNING ou ERROR |
@@ -26,6 +26,7 @@ Pipeline de verificação reutilizável para meus projetos JavaScript/Node no Gi
 | `sast` | `true` | Semgrep (funciona em repositório privado) |
 | `lighthouse` | `false` | Lighthouse na pasta do build (sites estáticos) |
 | `pasta-build` | `dist` | Pasta gerada pelo build |
+| `escopo-segredos` | `auto` | `auto` (como na tabela acima) ou `completo` (Gitleaks em todos os branches e tags, em qualquer evento) |
 
 ## CodeQL (só repositórios públicos)
 
@@ -37,6 +38,7 @@ Fica num workflow à parte, `codeql.yml`, porque precisa de permissão de escrit
 - **Ferramentas com versão fixa** (Gitleaks com checksum SHA-256, Semgrep por versão exata) e publicadas há pelo menos 2 semanas.
 - **Permissões mínimas:** a verificação padrão pede só `contents: read`. O CodeQL, que precisa de escrita, fica em workflow separado.
 - **`persist-credentials: false`** no checkout: o token não fica salvo no disco do runner.
+- **Gitleaks por escopo:** com `fetch-depth: 0` o checkout traz todos os branches. Varrer tudo em cada push fazia um segredo (mesmo fictício) num branch qualquer reprovar a `main` e travar o deploy. Agora cada execução varre o que está sendo entregue; a varredura completa roda no `schedule` (ou com `escopo-segredos: completo`) e na rotina semanal.
 - **`npm ci --ignore-scripts`:** instala exatamente o lockfile, sem rodar scripts de instalação de pacotes.
 - **Dependabot com `cooldown` de 14 dias**, pela mesma regra das 2 semanas.
 
