@@ -41,6 +41,12 @@ on:
         description: Pasta gerada pelo build, para o Lighthouse
         type: string
         default: dist
+      escopo-segredos:
+        description: >-
+          Histórico varrido pelo Gitleaks. auto = PR varre base..head, push varre só o histórico
+          do ref em execução, schedule varre tudo; completo = todos os branches e tags (--all).
+        type: string
+        default: auto
 
 permissions:
   contents: read
@@ -65,8 +71,37 @@ jobs:
           curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSAO}/gitleaks_${GITLEAKS_VERSAO}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
           tar -xzf gitleaks.tgz gitleaks && rm gitleaks.tgz
-      - name: Procurar segredos em todo o histórico
-        run: ./gitleaks git --redact --no-banner --verbose .
+      # Por que não varrer todos os branches em todo push/PR: com fetch-depth 0 o checkout traz
+      # todos os branches, e o Gitleaks (sem --log-opts) roda git log --all. Um segredo (mesmo
+      # fictício) num branch qualquer reprovava a main e pulava o deploy. Agora cada execução
+      # varre o que está sendo entregue; a varredura de tudo fica no schedule/rotina semanal
+      # ou com escopo-segredos: completo.
+      - name: Procurar segredos no histórico
+        env:
+          ESCOPO: ${{ inputs.escopo-segredos }}
+          EVENTO: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          case "$ESCOPO" in
+            completo) modo=completo ;;
+            auto)
+              case "$EVENTO" in
+                pull_request|pull_request_target) modo=pr ;;
+                schedule) modo=completo ;;
+                *) modo=ref ;;
+              esac ;;
+            *) echo "::error::escopo-segredos inválido: $ESCOPO (use auto ou completo)"; exit 1 ;;
+          esac
+          if [ "$modo" = pr ] && ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "::warning::Base do PR indisponível; varrendo o histórico do ref inteiro."
+            modo=ref
+          fi
+          echo "Escopo do Gitleaks: $modo"
+          case "$modo" in
+            completo) ./gitleaks git --redact --no-banner --verbose . ;;
+            pr) ./gitleaks git --redact --no-banner --verbose --log-opts="${BASE_SHA}..HEAD" . ;;
+            ref) ./gitleaks git --redact --no-banner --verbose --log-opts="HEAD" . ;;
+          esac
 
   qualidade:
     name: Instalação, lint, testes e build
@@ -79,7 +114,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
@@ -99,7 +134,7 @@ jobs:
           npm run build
       - name: Guardar o build para o Lighthouse
         if: inputs.build && inputs.lighthouse
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build
           path: ${{ inputs.diretorio }}/${{ inputs.pasta-build }}
@@ -116,7 +151,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
       - name: Auditar dependências de produção
@@ -146,7 +181,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
           path: site
